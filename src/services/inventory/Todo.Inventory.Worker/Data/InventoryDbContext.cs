@@ -6,19 +6,29 @@ namespace Todo.Inventory.Worker.Data;
 
 public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> options): DbContext(options)
 {
+    public DbSet<InventoryReservation> Reservations => Set<InventoryReservation>();
     public DbSet<InventoryStock> InventoryStocks => Set<InventoryStock>();
     public DbSet<InventoryOutboxMessage> InventoryOutboxMessages => Set<InventoryOutboxMessage>();
     public DbSet<InventoryInboxMessage> InventoryInboxMessages => Set<InventoryInboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
-        builder.Entity<InventoryStock>().ToTable("inventory_stocks");
+        builder.Entity<InventoryReservation>().ToTable("inventory_reservations");
+        builder.Entity<InventoryStock>().ToTable("inventory_stocks").HasData(
+            new InventoryStock { Sku = "DEMO", AvailableQuantity = 100, UpdatedAtUtc = DateTimeOffset.UnixEpoch });
         builder.Entity<InventoryOutboxMessage>().ToTable("inventory_outbox_messages");
         builder.Entity<InventoryOutboxMessage>().HasIndex(x => x.MessageId).IsUnique();
         builder.Entity<InventoryOutboxMessage>().HasIndex(x => new { x.PublishedOnUtc, x.LockedUntilUtc, x.Id });
         builder.Entity<InventoryInboxMessage>().ToTable("inventory_inbox_messages");
         builder.Entity<InventoryInboxMessage>().HasIndex(x => new { x.MessageId, x.Consumer }).IsUnique();
     }
+}
+
+public sealed class InventoryReservation
+{
+    [Key] public Guid OrderId { get; set; }
+    [MaxLength(128)] public string? Sku { get; set; }
+    public int Quantity { get; set; }
 }
 
 public sealed class InventoryStock
@@ -59,7 +69,7 @@ public sealed class InventoryDbContextFactory: IDesignTimeDbContextFactory<Inven
     {
         var options = new DbContextOptionsBuilder<InventoryDbContext>()
             .UseNpgsql(
-                "Host=localhost;Database=axes;Username=postgres;Password=postgres",
+                "Host=localhost;Database=todo_lab;Username=postgres;Password=postgres",
                 postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_inventory"))
             .Options;
         return new InventoryDbContext(options);

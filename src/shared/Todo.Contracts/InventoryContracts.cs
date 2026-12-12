@@ -3,6 +3,7 @@ namespace Todo.Contracts;
 public static class MessagingEventTypes
 {
     public const string OrderCreated = "order.created";
+    public const string OrderCancelled = "order.cancelled";
     public const string InventoryReserved = "inventory.reserved";
     public const string InventoryFailed = "inventory.failed";
 }
@@ -25,3 +26,5 @@ public sealed class InventoryResultEvent
     public string? FailureReason { get; set; }
     public DateTimeOffset OccurredOnUtc { get; set; }
 }
+
+public sealed record OrderCancelledEvent(Guid MessageId, Guid OrderId);

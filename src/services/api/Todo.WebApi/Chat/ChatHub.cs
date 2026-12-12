@@ -80,6 +80,20 @@ public class ChatHub: Hub<IChatClient>
 
         var (userId, userName) = ResolveIdentity();
         var joinResult = await chatRoomRedisService.JoinRoomAsync(Context.ConnectionId, normalizedRoomId, userId);
+        try
+        {
+            // Retrying a join also restores a missing SignalR subscription.
+            await Groups.AddToGroupAsync(Context.ConnectionId, normalizedRoomId);
+        }
+        catch
+        {
+            if (joinResult.Joined)
+            {
+                await chatRoomRedisService.LeaveRoomAsync(Context.ConnectionId, normalizedRoomId, userId);
+            }
+            throw;
+        }
+
         if (!joinResult.Joined)
         {
             await NotifyCallerAsync("already_joined", $"Connection already joined room '{normalizedRoomId}'.",
@@ -88,8 +102,6 @@ public class ChatHub: Hub<IChatClient>
             await Clients.Caller.RoomSnapshot(duplicateSnapshot);
             return;
         }
-
-        await Groups.AddToGroupAsync(Context.ConnectionId, normalizedRoomId);
 
         if (joinResult.UserFirstConnectionInRoom)
         {
@@ -116,6 +128,7 @@ public class ChatHub: Hub<IChatClient>
         }
 
         var (userId, userName) = ResolveIdentity();
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, normalizedRoomId);
         var leaveResult = await chatRoomRedisService.LeaveRoomAsync(Context.ConnectionId, normalizedRoomId, userId);
         if (!leaveResult.Left)
         {
@@ -124,7 +137,6 @@ public class ChatHub: Hub<IChatClient>
             return;
         }
 
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, normalizedRoomId);
         if (leaveResult.UserRemovedFromRoom)
         {
             await Clients.Group(normalizedRoomId).UserLeft(

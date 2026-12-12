@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../../shared/TodoJwt.cs" Link="Infrastructure/TodoJwt.cs" />
     <ProjectReference Include="..\..\..\shared\Todo.Observability\Todo.Observability.csproj" />
     <ProjectReference Include="..\Todo.Orders\Todo.Orders.csproj" />
   </ItemGroup>

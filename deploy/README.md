@@ -47,7 +47,7 @@ Redis       host.docker.internal:6379
 RabbitMQ    host.docker.internal:5672
 ```
 
-All applications use the same PostgreSQL database named `axes`. Update the passwords in
+All applications use the same PostgreSQL database named `todo_lab`. Update the passwords in
 `deploy/secret.local.yaml` before applying it. If a container publishes a
 different host port, update the matching local Secret or overlay patch.
 
@@ -115,6 +115,11 @@ kubectl scale deployment/todo-orders-worker --replicas=2
 kubectl scale deployment/todo-inventory-worker --replicas=2
 ```
 
+Traefik uses the `todo_affinity` cookie on the `todo-api` Service for SignalR
+negotiation and long polling. Keep cookies enabled on clients. The two replicas
+must share Redis and the JWT key. For a lab, first start a single replica to
+establish the schema, then scale it. See [Traefik service annotations](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
+
 Map the local host name once:
 
 ```sh
@@ -152,7 +157,7 @@ build and publish immutable images
 
 ## Database migrations
 
-All services use the same physical PostgreSQL database, `axes`, but each service owns its
+All services use the same physical PostgreSQL database, `todo_lab`, but each service owns its
 tables through a separate `DbContext` and migration history table:
 
 | Owner | DbContext | Migration history table |
@@ -161,11 +166,15 @@ tables through a separate `DbContext` and migration history table:
 | Orders API and worker | `OrderDbContext` | `__EFMigrationsHistory_orders` |
 | Inventory worker | `InventoryDbContext` | `__EFMigrationsHistory_inventory` |
 
-The current migration files establish a new baseline. For the first run after this
-microservice split, delete and recreate the local `axes` database. Do not run the new
-initial migrations over a database created by the old combined migration history.
+The current initial migrations target an empty database named `todo_lab`.
+Use a fresh database and keep the previous `axes` database intact. Do not apply
+these baselines over old tables. For existing local Secret files, check all four
+database references and use the same new database for every service. Both APIs
+read the JWT key from `todo-api-config`. Supply a random key of at least 32 bytes.
+For processes started directly with the Local profile, export the same `Jwt__Key`
+in both API processes. See the [lab notes](../tests/README.md).
 
-After this one-time reset, create only the migration owned by the changed service:
+For subsequent changes, create only the migration owned by the changed service:
 
 ```sh
 # Identity or Todo schema

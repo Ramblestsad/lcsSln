@@ -1,47 +1,37 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
-using Todo.DAL.Data;
+using Todo.Auth;
 using Todo.DAL.Todos;
+using Todo.DAL.Data;
 using Todo.WebApi.Todos.Contracts;
 
 namespace Todo.WebApi.Todos;
 
-public sealed record TodoQueryResult(
-    IReadOnlyList<TodoItem> Items,
-    int TotalRecords);
+public sealed record TodoQueryResult(List<TodoResponse> Items, int TotalRecords);
 
-public sealed class TodoQueryService(
-    ApplicationReadDbContext dbContext,
-    ILogger<TodoQueryService> logger)
-    : ITodoQueryService
+public sealed class TodoQueryService(ApplicationReadDbContext dbContext, CurrentUser user) : ITodoQueryService
 {
-    public async Task<TodoQueryResult> GetTodoItemsAsync(
-        PaginationFilter paginationFilter,
+    private IQueryable<TodoItem> Items => dbContext.TodoItems
+        .Where(x => x.OwnerId == user.Id);
+
+    private static readonly Expression<Func<TodoItem, TodoResponse>> ToResponse =
+        x => new TodoResponse(x.Id, x.Name, x.Description, x.Completed);
+
+    public async Task<TodoQueryResult> GetTodoItemsAsync(PaginationFilter paginationFilter,
         CancellationToken cancellationToken = default)
     {
-        logger.LogInformation(
-            "Fetching todo page via read database. {DatabaseRole} {PageNumber} {PageSize}",
-            "Read",
-            paginationFilter.PageNumber,
-            paginationFilter.PageSize);
+        var count = await Items.CountAsync(cancellationToken);
+        var offset = (paginationFilter.PageNumber - 1L) * paginationFilter.PageSize;
+        if (offset >= count)
+        {
+            return new TodoQueryResult([], count);
+        }
 
-        var totalRecords = await dbContext.TodoItems.CountAsync(cancellationToken);
-        var items = await dbContext.TodoItems
-            .OrderBy(entity => entity.Id)
-            .Skip(( paginationFilter.PageNumber - 1 ) * paginationFilter.PageSize)
-            .Take(paginationFilter.PageSize)
-            .ToListAsync(cancellationToken);
-
-        return new TodoQueryResult(items, totalRecords);
+        var page = await Items.OrderBy(x => x.Id)
+            .Skip((int)offset).Take(paginationFilter.PageSize).Select(ToResponse).ToListAsync(cancellationToken);
+        return new TodoQueryResult(page, count);
     }
 
-    public async Task<TodoItem?> GetTodoItemAsync(long id, CancellationToken cancellationToken = default)
-    {
-        logger.LogInformation(
-            "Fetching todo item via read database. {DatabaseRole} {TodoId}",
-            "Read",
-            id);
-
-        return await dbContext.TodoItems
-            .SingleOrDefaultAsync(entity => entity.Id == id, cancellationToken);
-    }
+    public Task<TodoResponse?> GetTodoItemAsync(long id, CancellationToken cancellationToken = default)
+        => Items.Where(x => x.Id == id).Select(ToResponse).SingleOrDefaultAsync(cancellationToken);
 }

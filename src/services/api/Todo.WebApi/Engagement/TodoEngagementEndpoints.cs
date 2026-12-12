@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Todo.Auth;
 using Todo.DAL.Data;
 using Todo.WebApi.Engagement.Contracts;
 using Todo.WebApi.Infrastructure.Validation;
@@ -10,7 +11,7 @@ public static class TodoEngagementEndpoints
     public static WebApplication MapTodoEngagementEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/todo-engagement")
-            .AllowAnonymous()
+            .RequireAuthorization()
             .WithTags("TodoEngagement");
 
         group.MapPost("/hot/{todoId:long}/view", AddTodoHotScoreAsync)
@@ -25,8 +26,7 @@ public static class TodoEngagementEndpoints
 
         group.MapPost("/checkin/claim", ClaimCheckInAsync)
             .WithName("ClaimCheckIn")
-            .Produces(StatusCodes.Status200OK)
-            .ProducesValidationProblem();
+            .Produces(StatusCodes.Status200OK);
 
         group.MapGet("/checkin/summary", GetCheckInSummaryAsync)
             .WithName("GetCheckInSummary")
@@ -52,25 +52,24 @@ public static class TodoEngagementEndpoints
 
     private static async Task<IResult> AddTodoHotScoreAsync(
         long todoId,
+        CurrentUser user,
         ITodoEngagementRedisService todoEngagementRedisService,
         ApplicationIdentityDbContext dbContext,
         CancellationToken cancellationToken)
     {
-        var exists = await dbContext.TodoItems.AnyAsync(e => e.Id == todoId, cancellationToken);
+        var exists = await dbContext.TodoItems.AnyAsync(e => e.Id == todoId && e.OwnerId == user.Id, cancellationToken);
         if (!exists)
         {
-            return Results.NotFound(new { Message = "Todo not found.", TodoId = todoId });
+            return Results.NotFound();
         }
 
-        var score = await todoEngagementRedisService.IncrementTodoHotScoreAsync(
-            todoId,
-            1,
-            TimeSpan.FromDays(7));
+        var score = await todoEngagementRedisService.IncrementTodoHotScoreAsync(todoId);
         return Results.Ok(new { TodoId = todoId, Score = score });
     }
 
     private static async Task<IResult> GetHotTodosAsync(
         int? topN,
+        CurrentUser user,
         ITodoEngagementRedisService todoEngagementRedisService,
         ApplicationIdentityDbContext dbContext,
         CancellationToken cancellationToken)
@@ -88,16 +87,16 @@ public static class TodoEngagementEndpoints
         var todoIds = scores.Select(s => s.TodoId).Distinct().ToList();
 
         var todoMap = await dbContext.TodoItems
-            .Where(x => todoIds.Contains(x.Id))
+            .Where(x => x.OwnerId == user.Id && todoIds.Contains(x.Id))
             .Select(x => new { x.Id, x.Name, x.Completed })
             .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        var items = scores
+        var items = scores.Where(score => todoMap.ContainsKey(score.TodoId))
             .Select(score => new
             {
                 score.TodoId,
                 score.Score,
-                Todo = todoMap.TryGetValue(score.TodoId, out var todo) ? todo : null
+                Todo = todoMap[score.TodoId]
             })
             .ToList();
 
@@ -105,19 +104,9 @@ public static class TodoEngagementEndpoints
     }
 
     private static async Task<IResult> ClaimCheckInAsync(
-        CheckInClaimRequest? request,
         ITodoEngagementRedisService todoEngagementRedisService)
     {
-        if (!RequestValidation.TryValidate(request, out var validationErrors))
-        {
-            return Results.ValidationProblem(validationErrors);
-        }
-
-        var date = request!.Date ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        var result = await todoEngagementRedisService.ClaimDailyCheckInAsync(
-            request.UserKey,
-            date,
-            request.RewardPoints);
+        var result = await todoEngagementRedisService.ClaimDailyCheckInAsync();
 
         return Results.Ok(new
         {
@@ -129,16 +118,10 @@ public static class TodoEngagementEndpoints
     }
 
     private static async Task<IResult> GetCheckInSummaryAsync(
-        string? userKey,
         int year,
         int month,
         ITodoEngagementRedisService todoEngagementRedisService)
     {
-        if (string.IsNullOrWhiteSpace(userKey))
-        {
-            return Results.BadRequest(new { Message = "userKey is required." });
-        }
-
         if (year is < 2000 or > 2100 || month is < 1 or > 12)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]>
@@ -148,16 +131,14 @@ public static class TodoEngagementEndpoints
             });
         }
 
-        var summary = await todoEngagementRedisService.GetMonthlyCheckInSummaryAsync(
-            userKey,
-            year,
-            month);
+        var summary = await todoEngagementRedisService.GetMonthlyCheckInSummaryAsync(year, month);
         return Results.Ok(summary);
     }
 
     private static async Task<IResult> SetApplyStockAsync(
         long todoId,
         SetApplyStockRequest? request,
+        CurrentUser user,
         ITodoEngagementRedisService todoEngagementRedisService,
         ApplicationIdentityDbContext dbContext,
         CancellationToken cancellationToken)
@@ -167,10 +148,10 @@ public static class TodoEngagementEndpoints
             return Results.ValidationProblem(validationErrors);
         }
 
-        var exists = await dbContext.TodoItems.AnyAsync(e => e.Id == todoId, cancellationToken);
+        var exists = await dbContext.TodoItems.AnyAsync(e => e.Id == todoId && e.OwnerId == user.Id, cancellationToken);
         if (!exists)
         {
-            return Results.NotFound(new { Message = "Todo not found.", TodoId = todoId });
+            return Results.NotFound();
         }
 
         var stock = await todoEngagementRedisService.SetTodoApplyStockAsync(todoId, request!.Stock);
@@ -179,23 +160,23 @@ public static class TodoEngagementEndpoints
 
     private static async Task<IResult> ApplyTodoSlotAsync(
         long todoId,
-        ApplyTodoSlotRequest? request,
         ITodoEngagementRedisService todoEngagementRedisService,
         ApplicationIdentityDbContext dbContext,
         CancellationToken cancellationToken)
     {
-        if (!RequestValidation.TryValidate(request, out var validationErrors))
+        var ownerId = await dbContext.TodoItems.Where(e => e.Id == todoId)
+            .Select(e => e.OwnerId).SingleOrDefaultAsync(cancellationToken);
+        if (ownerId is null)
         {
-            return Results.ValidationProblem(validationErrors);
+            return Results.NotFound();
         }
 
-        var exists = await dbContext.TodoItems.AnyAsync(e => e.Id == todoId, cancellationToken);
-        if (!exists)
+        var result = await todoEngagementRedisService.TryApplyTodoSlotAsync(todoId, ownerId);
+        if (result.RemainingStock < 0)
         {
-            return Results.NotFound(new { Message = "Todo not found.", TodoId = todoId });
+            return Results.NotFound();
         }
 
-        var result = await todoEngagementRedisService.TryApplyTodoSlotAsync(todoId, request!.UserKey);
         if (result.Applied)
         {
             return Results.Ok(new { result.Applied, result.Duplicate, result.RemainingStock, Message = "申请成功。" });
@@ -206,6 +187,6 @@ public static class TodoEngagementEndpoints
             return Results.Conflict(new { result.Applied, result.Duplicate, result.RemainingStock, Message = "请勿重复申请。" });
         }
 
-        return Results.BadRequest(new { result.Applied, result.Duplicate, result.RemainingStock, Message = "名额已满或未初始化库存。" });
+        return Results.BadRequest(new { result.Applied, result.Duplicate, result.RemainingStock, Message = "名额已满。" });
     }
 }

@@ -24,14 +24,10 @@ public class Response<T>
 
 public class PagedResponse<T>: Response<T>
 {
-    public PagedResponse(T data, int pageNumber, int pageSize)
+    public PagedResponse(T data, int pageNumber, int pageSize) : base(data)
     {
         PageNumber = pageNumber;
         PageSize = pageSize;
-        Data = data;
-        Message = null;
-        Succeeded = true;
-        Errors = null;
     }
     public int PageNumber { get; set; }
     public int PageSize { get; set; }

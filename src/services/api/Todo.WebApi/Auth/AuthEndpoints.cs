@@ -1,11 +1,10 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.IdentityModel.Tokens;
 using Todo.WebApi.Auth.Contracts;
-using Todo.WebApi.Infrastructure.Configuration;
+using Todo.Auth;
 using Todo.WebApi.Infrastructure.Validation;
 
 namespace Todo.WebApi.Auth;
@@ -26,6 +25,7 @@ public static class AuthEndpoints
         group.MapPost("/login", LoginAsync)
             .AllowAnonymous()
             .WithName("LoginUser")
+            .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest);
 
@@ -54,7 +54,7 @@ public static class AuthEndpoints
             return Results.BadRequest(new
             {
                 Message = "User Registration Failed",
-                Erros = modelState
+                Errors = modelState
             });
         }
 
@@ -63,59 +63,37 @@ public static class AuthEndpoints
 
     private static async Task<IResult> LoginAsync(
         UserLoginCredentials? userData,
-        UserManager<IdentityUser> userManager,
-        IConfiguration configuration)
+        SignInManager<IdentityUser> signIn,
+        JwtSettings settings)
     {
         if (!RequestValidation.TryValidate(userData, out _))
         {
             return Results.BadRequest(new { Message = "Login failed" });
         }
 
-        var identityUser = await ValidateUserAsync(userManager, userData!);
-        if (identityUser is null)
+        var identityUser = await signIn.UserManager.FindByNameAsync(userData!.UserName);
+        if (identityUser is null ||
+            !(await signIn.CheckPasswordSignInAsync(identityUser, userData.Password, lockoutOnFailure: true)).Succeeded)
         {
-            return Results.BadRequest(new { Message = "Login failed" });
+            return Results.Unauthorized();
         }
 
-        var token = GenerateToken(configuration, identityUser);
-        return Results.Ok(new { Token = token, Message = "Success" });
+        return Results.Ok(new { Token = GenerateToken(settings, identityUser), Message = "Success" });
     }
 
-    private static async Task<IdentityUser?> ValidateUserAsync(
-        UserManager<IdentityUser> userManager,
-        UserLoginCredentials userData)
+    private static string GenerateToken(JwtSettings jwtSettings, IdentityUser identityUser)
     {
-        var identityUser = await userManager.FindByNameAsync(userData.UserName);
-        if (identityUser is null || identityUser.PasswordHash is null)
-        {
-            return null;
-        }
-
-        var result = userManager.PasswordHasher.VerifyHashedPassword(
-            identityUser,
-            identityUser.PasswordHash,
-            userData.Password);
-
-        return result == PasswordVerificationResult.Failed ? null : identityUser;
-    }
-
-    private static string? GenerateToken(IConfiguration configuration, IdentityUser identityUser)
-    {
-        var jwtSettings = configuration.GetSection("Jwt").Get<JwtSettings>()!;
         var tokenHandler = new JwtSecurityTokenHandler();
-        var key = Encoding.ASCII.GetBytes(jwtSettings.Key!);
-
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity([
                 new Claim(JwtRegisteredClaimNames.Sub, identityUser.Id),
-                new Claim(ClaimTypes.NameIdentifier, identityUser.Id),
                 new Claim(ClaimTypes.Name, identityUser.UserName!),
                 new Claim(ClaimTypes.Email, identityUser.Email!)
             ]),
             Expires = DateTime.UtcNow.AddDays(15),
             SigningCredentials = new SigningCredentials(
-                new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature),
+                jwtSettings.Key, SecurityAlgorithms.HmacSha256Signature),
             Audience = jwtSettings.Audience,
             Issuer = jwtSettings.Issuer
         };

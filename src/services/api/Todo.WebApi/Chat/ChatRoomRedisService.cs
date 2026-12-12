@@ -26,29 +26,16 @@ public class ChatRoomRedisService: IChatRoomRedisService
     {
         try
         {
-            var connectionRoomsKey = GetConnectionRoomsKey(connectionId);
-            var joined = await redisDatabase.SetAddAsync(connectionRoomsKey, roomId);
-            if (!joined)
-            {
-                return new RoomJoinResult(false, false);
-            }
-
-            var roomUserConnectionCountKey = GetRoomUserConnectionCountKey(roomId, userId);
-            var userConnectionCount = await redisDatabase.StringIncrementAsync(roomUserConnectionCountKey);
-            var userFirstConnectionInRoom = userConnectionCount == 1;
-            if (userFirstConnectionInRoom)
-            {
-                await redisDatabase.SetAddAsync(GetRoomMembersKey(roomId), userId);
-            }
-
-            logger.LogInformation(
-                "Join room success. RoomId: {RoomId}, UserId: {UserId}, ConnectionId: {ConnectionId}, UserConnectionCount: {UserConnectionCount}",
-                roomId,
-                userId,
-                connectionId,
-                userConnectionCount);
-
-            return new RoomJoinResult(true, userFirstConnectionInRoom);
+            var result = (int)await redisDatabase.ScriptEvaluateAsync("""
+                if redis.call('SADD', KEYS[1], ARGV[1]) == 0 then return 0 end
+                if redis.call('INCR', KEYS[2]) == 1 then
+                    redis.call('SADD', KEYS[3], ARGV[2])
+                    return 2
+                end
+                return 1
+                """, [GetConnectionRoomsKey(connectionId), GetRoomUserConnectionCountKey(roomId, userId),
+                      GetRoomMembersKey(roomId)], [roomId, userId]);
+            return new RoomJoinResult(result != 0, result == 2);
         }
         catch (RedisException ex)
         {
@@ -70,32 +57,17 @@ public class ChatRoomRedisService: IChatRoomRedisService
     {
         try
         {
-            var connectionRoomsKey = GetConnectionRoomsKey(connectionId);
-            var left = await redisDatabase.SetRemoveAsync(connectionRoomsKey, roomId);
-            if (!left)
-            {
-                return new RoomLeaveResult(false, false);
-            }
-
-            var roomUserConnectionCountKey = GetRoomUserConnectionCountKey(roomId, userId);
-            var userConnectionCount = await redisDatabase.StringDecrementAsync(roomUserConnectionCountKey);
-
-            var userRemovedFromRoom = false;
-            if (userConnectionCount <= 0)
-            {
-                await redisDatabase.KeyDeleteAsync(roomUserConnectionCountKey);
-                await redisDatabase.SetRemoveAsync(GetRoomMembersKey(roomId), userId);
-                userRemovedFromRoom = true;
-            }
-
-            logger.LogInformation(
-                "Leave room success. RoomId: {RoomId}, UserId: {UserId}, ConnectionId: {ConnectionId}, RemainingUserConnectionCount: {UserConnectionCount}",
-                roomId,
-                userId,
-                connectionId,
-                userConnectionCount);
-
-            return new RoomLeaveResult(true, userRemovedFromRoom);
+            var result = (int)await redisDatabase.ScriptEvaluateAsync("""
+                if redis.call('SREM', KEYS[1], ARGV[1]) == 0 then return 0 end
+                if redis.call('DECR', KEYS[2]) <= 0 then
+                    redis.call('DEL', KEYS[2])
+                    redis.call('SREM', KEYS[3], ARGV[2])
+                    return 2
+                end
+                return 1
+                """, [GetConnectionRoomsKey(connectionId), GetRoomUserConnectionCountKey(roomId, userId),
+                      GetRoomMembersKey(roomId)], [roomId, userId]);
+            return new RoomLeaveResult(result != 0, result == 2);
         }
         catch (RedisException ex)
         {
@@ -179,8 +151,10 @@ public class ChatRoomRedisService: IChatRoomRedisService
         {
             var payload = JsonSerializer.Serialize(message, SerializerOptions);
             var roomHistoryKey = GetRoomHistoryKey(message.RoomId);
-            await redisDatabase.ListLeftPushAsync(roomHistoryKey, payload);
-            await redisDatabase.ListTrimAsync(roomHistoryKey, 0, historyLimit - 1);
+            await redisDatabase.ScriptEvaluateAsync("""
+                redis.call('LPUSH', KEYS[1], ARGV[1])
+                redis.call('LTRIM', KEYS[1], 0, ARGV[2])
+                """, [roomHistoryKey], [payload, historyLimit - 1]);
         }
         catch (RedisException ex)
         {

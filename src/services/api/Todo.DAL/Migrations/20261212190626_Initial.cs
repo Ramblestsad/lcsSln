@@ -57,6 +57,7 @@ namespace Todo.DAL.Migrations
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    OwnerId = table.Column<string>(type: "text", nullable: false),
                     Name = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: false),
                     Description = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                     Completed = table.Column<bool>(type: "boolean", nullable: false)
@@ -208,6 +209,11 @@ namespace Todo.DAL.Migrations
                 table: "AspNetUsers",
                 column: "NormalizedUserName",
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_todoitems_OwnerId_Id",
+                table: "todoitems",
+                columns: new[] { "OwnerId", "Id" });
         }
 
         /// <inheritdoc />

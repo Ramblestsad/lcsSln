@@ -1,4 +1,3 @@
-using Mapster;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
@@ -7,7 +6,6 @@ using Todo.DAL.Data;
 using Todo.WebApi.Auth;
 using Todo.WebApi.Engagement;
 using Todo.WebApi.Infrastructure.Extensions;
-using Todo.WebApi.Infrastructure.Mapping;
 using Todo.WebApi.Chat;
 using Todo.WebApi.Todos;
 
@@ -18,8 +16,6 @@ builder.AddTodoObservability();
 #region Services
 
 builder.Services.AddTodoPostgresDatabases(builder.Configuration);
-builder.Services.AddSingleton(MappingConfig.Config);
-builder.Services.AddMapster();
 builder.Services.AddTodoRedis(builder.Configuration);
 builder.Services.AddTodoRequestContext();
 builder.Services.AddTodoDefaultCors();

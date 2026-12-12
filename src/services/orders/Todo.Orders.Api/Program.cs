@@ -1,7 +1,5 @@
-using System.Text;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Todo.Auth;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using Todo.Observability;
@@ -23,38 +21,14 @@ builder.Services.AddDbContext<OrderDbContext>(options => options.UseNpgsql(
 builder.Services.AddScoped<OrderService>();
 builder.Services.AddOpenApi();
 
-var jwtKey = builder.Configuration["Jwt:Key"];
-var jwtIssuer = builder.Configuration["Jwt:Issuer"];
-var jwtAudience = builder.Configuration["Jwt:Audience"];
-if (string.IsNullOrWhiteSpace(jwtKey)
-    || string.IsNullOrWhiteSpace(jwtIssuer)
-    || string.IsNullOrWhiteSpace(jwtAudience))
-{
-    throw new InvalidOperationException("Jwt:Key, Jwt:Issuer, and Jwt:Audience are required.");
-}
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.RequireHttpsMetadata = false;
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = jwtIssuer,
-            ValidateAudience = true,
-            ValidAudience = jwtAudience,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(jwtKey))
-        };
-    });
-builder.Services.AddAuthorization();
+builder.Services.AddTodoJwt(builder.Configuration);
 
 var app = builder.Build();
 
 // ponytail: startup migration is for the local learning cluster; use a migration Job before multi-replica deployment.
-await using (var scope = app.Services.CreateAsyncScope())
+if (!app.Environment.IsEnvironment("Testing"))
 {
+    await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<OrderDbContext>().Database.MigrateAsync();
 }
 
@@ -68,3 +42,5 @@ if (app.Environment.IsDevelopment())
 }
 
 await app.RunAsync();
+
+public partial class Program;

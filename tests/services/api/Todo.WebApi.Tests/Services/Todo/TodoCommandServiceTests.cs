@@ -1,8 +1,6 @@
-using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
+using Todo.Auth;
 using Todo.DAL.Data;
-using Todo.DAL.Todos;
 using Todo.WebApi.Todos;
 using Xunit;
 
@@ -11,60 +9,24 @@ namespace Todo.WebApi.Tests.Services.Todo;
 public sealed class TodoCommandServiceTests
 {
     [Fact]
-    public async Task CreateTodoItemAsync_Should_Persist_To_WriteContext()
+    public async Task OnlyOwnerCanUpdateAndDelete()
     {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var databaseId = Guid.NewGuid().ToString("N");
-        await using var writeContext = CreateWriteContext(databaseId);
-        var service = new TodoCommandService(writeContext, NullLogger<TodoCommandService>.Instance);
-
-        var created = await service.CreateTodoItemAsync(
-            new TodoItem { Id = 21, Name = "created", Completed = false },
-            cancellationToken);
-
-        created.Id.Should().Be(21);
-        ( await writeContext.TodoItems.SingleAsync(e => e.Id == 21, cancellationToken) ).Name.Should().Be("created");
-    }
-
-    [Fact]
-    public async Task UpdateTodoItemAsync_Should_Return_NotFound_When_Item_Does_Not_Exist()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var databaseId = Guid.NewGuid().ToString("N");
-        await using var writeContext = CreateWriteContext(databaseId);
-        var service = new TodoCommandService(writeContext, NullLogger<TodoCommandService>.Instance);
-
-        var result = await service.UpdateTodoItemAsync(
-            999,
-            new TodoItem { Id = 999, Name = "missing", Completed = false },
-            cancellationToken);
-
-        result.Should().Be(TodoCommandStatus.NotFound);
-    }
-
-    [Fact]
-    public async Task DeleteTodoItemAsync_Should_Remove_Item_From_WriteContext()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var databaseId = Guid.NewGuid().ToString("N");
-        await using var writeContext = CreateWriteContext(databaseId);
-        writeContext.TodoItems.Add(new TodoItem { Id = 31, Name = "to-delete", Completed = true });
-        await writeContext.SaveChangesAsync(cancellationToken);
-
-        var service = new TodoCommandService(writeContext, NullLogger<TodoCommandService>.Instance);
-
-        var result = await service.DeleteTodoItemAsync(31, cancellationToken);
-
-        result.Should().Be(TodoCommandStatus.Success);
-        ( await writeContext.TodoItems.AnyAsync(e => e.Id == 31, cancellationToken) ).Should().BeFalse();
-    }
-
-    private static ApplicationIdentityDbContext CreateWriteContext(string databaseId)
-    {
-        var options = new DbContextOptionsBuilder<ApplicationIdentityDbContext>()
-            .UseInMemoryDatabase($"write-{databaseId}")
-            .Options;
-
-        return new ApplicationIdentityDbContext(options);
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = new ApplicationIdentityDbContext(
+            new DbContextOptionsBuilder<ApplicationIdentityDbContext>().UseSqlite("Data Source=:memory:").Options);
+        await db.Database.OpenConnectionAsync(ct);
+        await db.Database.EnsureCreatedAsync(ct);
+        var owner = new TodoCommandService(db, new CurrentUser("a"));
+        var other = new TodoCommandService(db, new CurrentUser("b"));
+        var created = await owner.CreateTodoItemAsync(new("created"), ct);
+        Assert.True(created.Id > 0);
+        Assert.Equal(TodoCommandStatus.NotFound, await other.UpdateTodoItemAsync(created.Id, new("other"), ct));
+        Assert.Equal(TodoCommandStatus.NotFound, await other.DeleteTodoItemAsync(created.Id, ct));
+        Assert.Equal("created", await db.TodoItems.Select(x => x.Name).SingleAsync(ct));
+        Assert.Equal(TodoCommandStatus.Success, await owner.UpdateTodoItemAsync(created.Id, new("updated"), ct));
+        Assert.Equal("updated", await db.TodoItems.Select(x => x.Name).SingleAsync(ct));
+        Assert.Equal(TodoCommandStatus.Success, await owner.DeleteTodoItemAsync(created.Id, ct));
+        Assert.Equal(TodoCommandStatus.NotFound, await owner.UpdateTodoItemAsync(created.Id, new("missing"), ct));
+        Assert.False(await db.TodoItems.AnyAsync(ct));
     }
 }

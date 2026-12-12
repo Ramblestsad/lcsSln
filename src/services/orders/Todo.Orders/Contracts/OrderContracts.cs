@@ -4,6 +4,8 @@ namespace Todo.Orders.Contracts;
 
 public sealed class CreateOrderRequest
 {
+    public Guid ClientRequestId { get; set; }
+
     [Required]
     [MaxLength(128)]
     public string Sku { get; set; } = null!;

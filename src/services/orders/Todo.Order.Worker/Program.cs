@@ -2,7 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using Todo.Observability;
 using Todo.Orders.Data;
-using Todo.Order.Worker.Configuration;
+using Todo.Messaging;
+using Npgsql;
 using Todo.Order.Worker.Services;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -13,24 +14,7 @@ builder.AddTodoOpenTelemetry(
         .AddRuntimeInstrumentation()
         .AddProcessInstrumentation());
 
-builder.Services.AddDbContext<OrderDbContext>(options =>
-{
-    options.UseNpgsql(
-        builder.Configuration.GetConnectionString("postgres")
-        ?? throw new InvalidOperationException("ConnectionStrings:postgres is required."),
-        postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_orders"));
-});
-
-builder.Services
-    .AddOptions<RabbitMqOptions>()
-    .Bind(builder.Configuration.GetSection(RabbitMqOptions.SectionName))
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Host), "RabbitMq:Host is required.")
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Username), "RabbitMq:Username is required.")
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Password), "RabbitMq:Password is required.")
-    .ValidateOnStart();
-
-builder.Services.AddHostedService<OrderOutboxDispatcherWorker>();
-builder.Services.AddHostedService<InventoryResultConsumerWorker>();
+OrderWorker.Configure(builder);
 
 var host = builder.Build();
 // ponytail: startup migration is for the local learning cluster; use a migration Job before multi-replica deployment.
@@ -39,3 +23,19 @@ await using (var scope = host.Services.CreateAsyncScope())
     await scope.ServiceProvider.GetRequiredService<OrderDbContext>().Database.MigrateAsync();
 }
 await host.RunAsync();
+
+public static class OrderWorker
+{
+    public static void Configure(IHostApplicationBuilder builder)
+    {
+        builder.AddTodoMessaging<InventoryResultHandler>(WorkerRole.Orders);
+        builder.Services.AddDbContext<OrderDbContext>((services, options) =>
+        {
+            options.UseNpgsql(
+                services.GetRequiredService<NpgsqlDataSource>(),
+                postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_orders"));
+        });
+
+        builder.Services.AddHostedService<OrderTimeoutWorker>();
+    }
+}

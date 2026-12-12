@@ -13,7 +13,9 @@ public sealed class OrderDbContext(DbContextOptions<OrderDbContext> options): Db
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
-        builder.Entity<Order>().ToTable("orders").HasIndex(x => x.CreatedAtUtc);
+        builder.Entity<Order>().ToTable("orders").HasIndex(x => new { x.Status, x.ExpiresAtUtc });
+        builder.Entity<Order>().HasIndex(x => new { x.OwnerId, x.ClientRequestId })
+            .IsUnique().HasDatabaseName("order_request");
         builder.Entity<OrderOutboxMessage>().ToTable("order_outbox_messages");
         builder.Entity<OrderOutboxMessage>().HasIndex(x => x.MessageId).IsUnique();
         builder.Entity<OrderOutboxMessage>().HasIndex(x => new { x.PublishedOnUtc, x.LockedUntilUtc, x.Id });
@@ -28,7 +30,7 @@ public sealed class OrderDbContextFactory: IDesignTimeDbContextFactory<OrderDbCo
     {
         var options = new DbContextOptionsBuilder<OrderDbContext>()
             .UseNpgsql(
-                "Host=localhost;Database=axes;Username=postgres;Password=postgres",
+                "Host=localhost;Database=todo_lab;Username=postgres;Password=postgres",
                 postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_orders"))
             .Options;
         return new OrderDbContext(options);

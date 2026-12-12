@@ -2,18 +2,15 @@ namespace Todo.WebApi.Engagement;
 
 public interface ITodoEngagementRedisService
 {
-    Task<double> IncrementTodoHotScoreAsync(long todoId, double score = 1, TimeSpan? expiry = null);
+    Task<double> IncrementTodoHotScoreAsync(long todoId);
 
     Task<IReadOnlyList<HotTodoScore>> GetTopHotTodoScoresAsync(int topN);
 
-    Task<CheckInClaimResult> ClaimDailyCheckInAsync(
-        string userKey,
-        DateOnly checkInDate,
-        int rewardPoints);
+    Task<CheckInClaimResult> ClaimDailyCheckInAsync();
 
-    Task<MonthlyCheckInSummary> GetMonthlyCheckInSummaryAsync(string userKey, int year, int month);
+    Task<MonthlyCheckInSummary> GetMonthlyCheckInSummaryAsync(int year, int month);
 
     Task<long> SetTodoApplyStockAsync(long todoId, int stock);
 
-    Task<ApplySlotResult> TryApplyTodoSlotAsync(long todoId, string userKey);
+    Task<ApplySlotResult> TryApplyTodoSlotAsync(long todoId, string ownerId);
 }

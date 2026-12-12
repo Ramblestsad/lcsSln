@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using Todo.DAL.Todos;
-using Todo.WebApi.Infrastructure.RequestContext;
 using Todo.WebApi.Infrastructure.Validation;
 using Todo.WebApi.Todos.Contracts;
 
@@ -14,14 +12,14 @@ public static class TodoEndpoints
             .RequireAuthorization()
             .WithTags("TodoItems")
             .WithName("GetTodoItems")
-            .Produces<PagedResponse<List<TodoItem>>>()
+            .Produces<PagedResponse<List<TodoResponse>>>()
             .Produces(StatusCodes.Status401Unauthorized);
 
         app.MapGet("/api/TodoItems/{id:long}", GetTodoItemAsync)
             .RequireAuthorization()
             .WithTags("TodoItems")
             .WithName("GetTodoItem")
-            .Produces<TodoItem>()
+            .Produces<TodoResponse>()
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status401Unauthorized);
 
@@ -39,7 +37,7 @@ public static class TodoEndpoints
             .RequireAuthorization()
             .WithTags("TodoItems")
             .WithName("PostTodoItem")
-            .Produces<TodoItem>(StatusCodes.Status201Created)
+            .Produces<TodoResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
             .Produces(StatusCodes.Status401Unauthorized);
 
@@ -55,23 +53,18 @@ public static class TodoEndpoints
     }
 
     private static async Task<IResult> GetTodoItemsAsync(
-        [FromQuery] int pageNumber,
-        [FromQuery] int pageSize,
-        CurrentUser user,
+        [FromQuery] int? pageNumber,
+        [FromQuery] int? pageSize,
         ITodoQueryService todoQueryService,
         IUriService uriService,
         HttpContext httpContext,
-        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
-        loggerFactory.CreateLogger("TodoEndpoints").LogDebug(
-            "Fetching todos for user {UserName}",
-            user.Name);
-        var validFilter = new PaginationFilter(pageNumber, pageSize);
+        var validFilter = new PaginationFilter(pageNumber ?? 1, pageSize ?? 10);
         var result = await todoQueryService.GetTodoItemsAsync(validFilter, cancellationToken);
 
         var response = PaginationHelper.CreatePagedResponse(
-            result.Items.ToList(),
+            result.Items,
             validFilter,
             result.TotalRecords,
             uriService,
@@ -91,7 +84,7 @@ public static class TodoEndpoints
 
     private static async Task<IResult> PutTodoItemAsync(
         long id,
-        TodoItem? todoItem,
+        SaveTodoRequest? todoItem,
         ITodoCommandService todoCommandService,
         CancellationToken cancellationToken)
     {
@@ -100,17 +93,12 @@ public static class TodoEndpoints
             return Results.ValidationProblem(validationErrors);
         }
 
-        if (id != todoItem!.Id)
-        {
-            return Results.BadRequest();
-        }
-
-        var result = await todoCommandService.UpdateTodoItemAsync(id, todoItem, cancellationToken);
+        var result = await todoCommandService.UpdateTodoItemAsync(id, todoItem!, cancellationToken);
         return result == TodoCommandStatus.NotFound ? Results.NotFound() : Results.NoContent();
     }
 
     private static async Task<IResult> PostTodoItemAsync(
-        TodoItem? todoItem,
+        SaveTodoRequest? todoItem,
         ITodoCommandService todoCommandService,
         CancellationToken cancellationToken)
     {

@@ -1,86 +1,52 @@
 using Microsoft.EntityFrameworkCore;
+using Todo.Auth;
 using Todo.DAL.Data;
 using Todo.DAL.Todos;
+using Todo.WebApi.Todos.Contracts;
 
 namespace Todo.WebApi.Todos;
 
 public enum TodoCommandStatus
 {
-    Success = 0,
-    NotFound = 1
+    Success,
+    NotFound
 }
 
-public sealed class TodoCommandService(
-    ApplicationIdentityDbContext dbContext,
-    ILogger<TodoCommandService> logger)
+public sealed class TodoCommandService(ApplicationIdentityDbContext dbContext, CurrentUser user)
     : ITodoCommandService
 {
-    public async Task<TodoItem> CreateTodoItemAsync(
-        TodoItem todoItem,
+    public async Task<TodoResponse> CreateTodoItemAsync(SaveTodoRequest request,
         CancellationToken cancellationToken = default)
     {
-        logger.LogInformation(
-            "Creating todo item via write database. {DatabaseRole} {TodoId}",
-            "Write",
-            todoItem.Id);
-
-        dbContext.TodoItems.Add(todoItem);
+        var item = new TodoItem
+        {
+            OwnerId = user.Id,
+            Name = request.Name,
+            Description = request.Description,
+            Completed = request.Completed
+        };
+        dbContext.TodoItems.Add(item);
         await dbContext.SaveChangesAsync(cancellationToken);
-        return todoItem;
+        return new TodoResponse(item.Id, item.Name, item.Description, item.Completed);
     }
 
-    public async Task<TodoCommandStatus> UpdateTodoItemAsync(
-        long id,
-        TodoItem todoItem,
+    public async Task<TodoCommandStatus> UpdateTodoItemAsync(long id, SaveTodoRequest request,
         CancellationToken cancellationToken = default)
     {
-        logger.LogInformation(
-            "Updating todo item via write database. {DatabaseRole} {TodoId}",
-            "Write",
-            id);
-
-        dbContext.Entry(todoItem).State = EntityState.Modified;
-
-        try
-        {
-            await dbContext.SaveChangesAsync(cancellationToken);
-            return TodoCommandStatus.Success;
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            var exists = await dbContext.TodoItems.AnyAsync(
-                entity => entity.Id == id,
-                cancellationToken);
-            if (!exists)
-            {
-                logger.LogInformation(
-                    "Todo item was not found during write update. {DatabaseRole} {TodoId}",
-                    "Write",
-                    id);
-                return TodoCommandStatus.NotFound;
-            }
-
-            throw;
-        }
+        var affected = await dbContext.TodoItems
+            .Where(x => x.Id == id && x.OwnerId == user.Id)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.Name, request.Name)
+                .SetProperty(x => x.Description, request.Description)
+                .SetProperty(x => x.Completed, request.Completed), cancellationToken);
+        return affected == 0 ? TodoCommandStatus.NotFound : TodoCommandStatus.Success;
     }
 
-    public async Task<TodoCommandStatus> DeleteTodoItemAsync(
-        long id,
-        CancellationToken cancellationToken = default)
+    public async Task<TodoCommandStatus> DeleteTodoItemAsync(long id, CancellationToken cancellationToken = default)
     {
-        logger.LogInformation(
-            "Deleting todo item via write database. {DatabaseRole} {TodoId}",
-            "Write",
-            id);
-
-        var todoItem = await dbContext.TodoItems.FindAsync([id], cancellationToken);
-        if (todoItem == null)
-        {
-            return TodoCommandStatus.NotFound;
-        }
-
-        dbContext.TodoItems.Remove(todoItem);
-        await dbContext.SaveChangesAsync(cancellationToken);
-        return TodoCommandStatus.Success;
+        var affected = await dbContext.TodoItems
+            .Where(x => x.Id == id && x.OwnerId == user.Id)
+            .ExecuteDeleteAsync(cancellationToken);
+        return affected == 0 ? TodoCommandStatus.NotFound : TodoCommandStatus.Success;
     }
 }

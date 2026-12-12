@@ -13,11 +13,10 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Process" Version="1.21.0-rc.1" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
-    <PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\shared\Todo.Contracts\Todo.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\shared\Todo.Messaging\Todo.Messaging.csproj" />
     <ProjectReference Include="..\..\..\shared\Todo.Observability\Todo.Observability.csproj" />
     <ProjectReference Include="..\Todo.Orders\Todo.Orders.csproj" />
   </ItemGroup>

@@ -1,4 +1,4 @@
-namespace Todo.Inventory.Worker.Configuration;
+namespace Todo.Messaging;
 
 public sealed class RabbitMqOptions
 {

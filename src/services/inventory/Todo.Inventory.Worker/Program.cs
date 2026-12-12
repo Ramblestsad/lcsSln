@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
-using Todo.Inventory.Worker.Configuration;
+using Todo.Messaging;
+using Npgsql;
 using Todo.Inventory.Worker.Data;
 using Todo.Inventory.Worker.Services;
 using Todo.Observability;
@@ -13,24 +14,7 @@ builder.AddTodoOpenTelemetry(
         .AddRuntimeInstrumentation()
         .AddProcessInstrumentation());
 
-builder.Services.AddDbContext<InventoryDbContext>(options =>
-{
-    options.UseNpgsql(
-        builder.Configuration.GetConnectionString("postgres")
-        ?? throw new InvalidOperationException("ConnectionStrings:postgres is required."),
-        postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_inventory"));
-});
-
-builder.Services
-    .AddOptions<RabbitMqOptions>()
-    .Bind(builder.Configuration.GetSection(RabbitMqOptions.SectionName))
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Host), "RabbitMq:Host is required.")
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Username), "RabbitMq:Username is required.")
-    .Validate(options => !string.IsNullOrWhiteSpace(options.Password), "RabbitMq:Password is required.")
-    .ValidateOnStart();
-
-builder.Services.AddHostedService<InventoryEventConsumerWorker>();
-builder.Services.AddHostedService<InventoryOutboxDispatcherWorker>();
+InventoryWorker.Configure(builder);
 
 var host = builder.Build();
 // ponytail: startup migration is for the local learning cluster; use a migration Job before multi-replica deployment.
@@ -39,3 +23,17 @@ await using (var scope = host.Services.CreateAsyncScope())
     await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
 }
 await host.RunAsync();
+
+public static class InventoryWorker
+{
+    public static void Configure(IHostApplicationBuilder builder)
+    {
+        builder.AddTodoMessaging<InventoryHandler>(WorkerRole.Inventory);
+        builder.Services.AddDbContext<InventoryDbContext>((services, options) =>
+        {
+            options.UseNpgsql(
+                services.GetRequiredService<NpgsqlDataSource>(),
+                postgres => postgres.MigrationsHistoryTable("__EFMigrationsHistory_inventory"));
+        });
+    }
+}

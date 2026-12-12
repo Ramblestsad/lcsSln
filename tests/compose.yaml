@@ -1,0 +1,32 @@
+name: todo-integration
+services:
+  postgres:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_DB: todo_test
+      POSTGRES_PASSWORD: todo_test
+    ports: ["127.0.0.1:35432:5432"]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "todo_test"]
+      interval: 2s
+      retries: 20
+  redis:
+    image: redis:8
+    ports: ["127.0.0.1:36379:6379"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:management
+    environment:
+      RABBITMQ_DEFAULT_USER: todo_test
+      RABBITMQ_DEFAULT_PASS: todo_test
+    ports: ["127.0.0.1:25673:5672"]
+    tmpfs: [/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      retries: 30

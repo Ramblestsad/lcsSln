@@ -12,7 +12,7 @@ using Todo.Inventory.Worker.Data;
 namespace Todo.Inventory.Worker.Migrations
 {
     [DbContext(typeof(InventoryDbContext))]
-    [Migration("20260829040153_Initial")]
+    [Migration("20261212190629_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -20,7 +20,7 @@ namespace Todo.Inventory.Worker.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -101,6 +101,24 @@ namespace Todo.Inventory.Worker.Migrations
                     b.ToTable("inventory_outbox_messages", (string)null);
                 });
 
+            modelBuilder.Entity("Todo.Inventory.Worker.Data.InventoryReservation", b =>
+                {
+                    b.Property<Guid>("OrderId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Sku")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("OrderId");
+
+                    b.ToTable("inventory_reservations", (string)null);
+                });
+
             modelBuilder.Entity("Todo.Inventory.Worker.Data.InventoryStock", b =>
                 {
                     b.Property<string>("Sku")
@@ -116,6 +134,14 @@ namespace Todo.Inventory.Worker.Migrations
                     b.HasKey("Sku");
 
                     b.ToTable("inventory_stocks", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Sku = "DEMO",
+                            AvailableQuantity = 100,
+                            UpdatedAtUtc = new DateTimeOffset(new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
+                        });
                 });
 #pragma warning restore 612, 618
         }

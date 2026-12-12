@@ -1,4 +1,3 @@
-using Todo.DAL.Todos;
 using Todo.WebApi.Todos.Contracts;
 
 namespace Todo.WebApi.Todos;
@@ -9,5 +8,5 @@ public interface ITodoQueryService
         PaginationFilter paginationFilter,
         CancellationToken cancellationToken = default);
 
-    Task<TodoItem?> GetTodoItemAsync(long id, CancellationToken cancellationToken = default);
+    Task<TodoResponse?> GetTodoItemAsync(long id, CancellationToken cancellationToken = default);
 }

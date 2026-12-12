@@ -24,7 +24,7 @@ public class ApplicationIdentityDbContext: IdentityDbContext<IdentityUser>
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
-        builder.Entity<TodoItem>().ToTable("todoitems");
+        builder.Entity<TodoItem>().ToTable("todoitems").HasIndex(x => new { x.OwnerId, x.Id });
     }
 }
 
@@ -36,7 +36,7 @@ public class DesignTimeDbContextFactory: IDesignTimeDbContextFactory<Application
         var webApiPath = Path.GetFullPath(Path.Combine(currentDirectory, "..", "Todo.WebApi"));
         if (!Directory.Exists(webApiPath))
         {
-            webApiPath = Path.GetFullPath(Path.Combine(currentDirectory, "src", "Todo.WebApi"));
+            webApiPath = Path.GetFullPath(Path.Combine(currentDirectory, "src", "services", "api", "Todo.WebApi"));
         }
 
         var configuration = new ConfigurationBuilder()

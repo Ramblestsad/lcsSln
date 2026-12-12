@@ -1,10 +1,12 @@
 using StackExchange.Redis;
+using Todo.Auth;
 
 namespace Todo.WebApi.Engagement;
 
 public class TodoEngagementRedisService: ITodoEngagementRedisService
 {
-    private const string TodoHotKey = "todo:hot:zset";
+    private string TodoHotKey => $"todo:hot:{user.Id}";
+    private readonly CurrentUser user;
     private readonly IDatabase redisDatabase;
     private readonly ILogger<TodoEngagementRedisService> logger;
 
@@ -51,39 +53,22 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
                                                   """;
 
     public TodoEngagementRedisService(
+        CurrentUser user,
         IConnectionMultiplexer connectionMultiplexer,
         ILogger<TodoEngagementRedisService> logger)
     {
+        this.user = user;
         redisDatabase = connectionMultiplexer.GetDatabase();
         this.logger = logger;
     }
 
-    public async Task<double> IncrementTodoHotScoreAsync(long todoId, double score = 1, TimeSpan? expiry = null)
+    public async Task<double> IncrementTodoHotScoreAsync(long todoId)
     {
-        try
-        {
-            var newScore = await redisDatabase.SortedSetIncrementAsync(
-                TodoHotKey,
-                todoId.ToString(),
-                score
-            );
-            if (expiry.HasValue)
-            {
-                await redisDatabase.KeyExpireAsync(TodoHotKey, expiry.Value);
-            }
-
-            logger.LogInformation(
-                "Increment todo hot score success. TodoId: {TodoId}, Delta: {Delta}, NewScore: {NewScore}",
-                todoId,
-                score,
-                newScore);
-            return newScore;
-        }
-        catch (RedisException ex)
-        {
-            logger.LogError(ex, "Increment todo hot score failed. TodoId: {TodoId}", todoId);
-            throw;
-        }
+        return (double)await redisDatabase.ScriptEvaluateAsync("""
+            local score = redis.call('ZINCRBY', KEYS[1], 1, ARGV[1])
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            return score
+            """, [TodoHotKey], [todoId, (long)TimeSpan.FromDays(7).TotalSeconds]);
     }
 
     public async Task<IReadOnlyList<HotTodoScore>> GetTopHotTodoScoresAsync(int topN)
@@ -116,11 +101,11 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
         }
     }
 
-    public async Task<CheckInClaimResult> ClaimDailyCheckInAsync(
-        string userKey,
-        DateOnly checkInDate,
-        int rewardPoints)
+    public async Task<CheckInClaimResult> ClaimDailyCheckInAsync()
     {
+        var userKey = user.Id;
+        var checkInDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        const int rewardPoints = 5;
         try
         {
             var bitmapKey = GetCheckInBitmapKey(userKey, checkInDate.Year, checkInDate.Month);
@@ -128,7 +113,7 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
             var offset = checkInDate.Day - 1;
 
             var monthEnd = new DateTime(checkInDate.Year, checkInDate.Month,
-                                        DateTime.DaysInMonth(checkInDate.Year, checkInDate.Month))
+                                        DateTime.DaysInMonth(checkInDate.Year, checkInDate.Month), 0, 0, 0, DateTimeKind.Utc)
                 .AddDays(45);
             var monthBitmapExpireAtUnix = new DateTimeOffset(monthEnd).ToUnixTimeSeconds();
 
@@ -138,8 +123,8 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
                 [offset, rewardPoints, monthBitmapExpireAtUnix]);
 
             var values = (RedisResult[])evalResult!;
-            var claimed = ToInt64(values[0]) == 1;
-            var totalPoints = ToInt64(values[1]);
+            var claimed = (long)values[0] == 1;
+            var totalPoints = (long)values[1];
 
             logger.LogInformation(
                 "Check-in claim processed. User: {UserKey}, Date: {Date}, Claimed: {Claimed}, TotalPoints: {TotalPoints}",
@@ -157,18 +142,20 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
         }
     }
 
-    public async Task<MonthlyCheckInSummary> GetMonthlyCheckInSummaryAsync(string userKey, int year, int month)
+    public async Task<MonthlyCheckInSummary> GetMonthlyCheckInSummaryAsync(int year, int month)
     {
+        var userKey = user.Id;
         try
         {
             var bitmapKey = GetCheckInBitmapKey(userKey, year, month);
             var daysInMonth = DateTime.DaysInMonth(year, month);
             var checkedDays = new List<int>();
 
+            var bitmap = (byte[]?)await redisDatabase.StringGetAsync(bitmapKey) ?? [];
             for (var day = 1; day <= daysInMonth; day++)
             {
-                var checkedIn = await redisDatabase.StringGetBitAsync(bitmapKey, day - 1);
-                if (checkedIn)
+                var bit = day - 1;
+                if (bit / 8 < bitmap.Length && (bitmap[bit / 8] & (128 >> (bit % 8))) != 0)
                 {
                     checkedDays.Add(day);
                 }
@@ -194,7 +181,7 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
     {
         try
         {
-            var stockKey = GetTodoApplyStockKey(todoId);
+            var stockKey = GetTodoApplyStockKey(user.Id, todoId);
             await redisDatabase.StringSetAsync(stockKey, stock);
             logger.LogInformation("Set todo apply stock success. TodoId: {TodoId}, Stock: {Stock}", todoId, stock);
             return stock;
@@ -206,12 +193,13 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
         }
     }
 
-    public async Task<ApplySlotResult> TryApplyTodoSlotAsync(long todoId, string userKey)
+    public async Task<ApplySlotResult> TryApplyTodoSlotAsync(long todoId, string ownerId)
     {
+        var userKey = user.Id;
         try
         {
-            var stockKey = GetTodoApplyStockKey(todoId);
-            var appliedSetKey = GetTodoApplyUserSetKey(todoId);
+            var stockKey = GetTodoApplyStockKey(ownerId, todoId);
+            var appliedSetKey = GetTodoApplyUserSetKey(ownerId, todoId);
 
             var evalResult = await redisDatabase.ScriptEvaluateAsync(
                 TodoSlotApplyLuaScript,
@@ -219,8 +207,8 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
                 [userKey]);
 
             var values = (RedisResult[])evalResult!;
-            var code = ToInt64(values[0]);
-            var remainingStock = ToInt64(values[1]);
+            var code = (long)values[0];
+            var remainingStock = (long)values[1];
 
             var applied = code == 1;
             var duplicate = code == 2;
@@ -247,10 +235,7 @@ public class TodoEngagementRedisService: ITodoEngagementRedisService
 
     private static string GetPointsKey(string userKey) => $"todo:points:{userKey}";
 
-    private static string GetTodoApplyStockKey(long todoId) => $"todo:apply:stock:{todoId}";
+    private static string GetTodoApplyStockKey(string ownerId, long todoId) => $"todo:apply:stock:{ownerId}:{todoId}";
 
-    private static string GetTodoApplyUserSetKey(long todoId) => $"todo:apply:users:{todoId}";
-
-    private static long ToInt64(RedisResult redisResult) =>
-        long.TryParse(redisResult.ToString(), out var value) ? value : 0;
+    private static string GetTodoApplyUserSetKey(string ownerId, long todoId) => $"todo:apply:users:{ownerId}:{todoId}";
 }

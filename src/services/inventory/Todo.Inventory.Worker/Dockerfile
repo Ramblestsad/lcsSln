@@ -3,6 +3,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 WORKDIR /src
 COPY ["src/services/inventory/Todo.Inventory.Worker/Todo.Inventory.Worker.csproj", "src/services/inventory/Todo.Inventory.Worker/"]
+COPY ["src/shared/Todo.Messaging/Todo.Messaging.csproj", "src/shared/Todo.Messaging/"]
 COPY ["src/shared/Todo.Contracts/Todo.Contracts.csproj", "src/shared/Todo.Contracts/"]
 COPY ["src/shared/Todo.Observability/Todo.Observability.csproj", "src/shared/Todo.Observability/"]
 RUN dotnet restore "src/services/inventory/Todo.Inventory.Worker/Todo.Inventory.Worker.csproj"

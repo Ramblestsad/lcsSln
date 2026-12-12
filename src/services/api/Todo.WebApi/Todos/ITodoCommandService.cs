@@ -1,14 +1,14 @@
-using Todo.DAL.Todos;
+using Todo.WebApi.Todos.Contracts;
 
 namespace Todo.WebApi.Todos;
 
 public interface ITodoCommandService
 {
-    Task<TodoItem> CreateTodoItemAsync(TodoItem todoItem, CancellationToken cancellationToken = default);
+    Task<TodoResponse> CreateTodoItemAsync(SaveTodoRequest request, CancellationToken cancellationToken = default);
 
     Task<TodoCommandStatus> UpdateTodoItemAsync(
         long id,
-        TodoItem todoItem,
+        SaveTodoRequest request,
         CancellationToken cancellationToken = default);
 
     Task<TodoCommandStatus> DeleteTodoItemAsync(long id, CancellationToken cancellationToken = default);

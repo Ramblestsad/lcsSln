@@ -4,7 +4,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
 
-namespace Todo.Orders.Migrations
+namespace Todo.Inventory.Worker.Migrations
 {
     /// <inheritdoc />
     public partial class Initial : Migration
@@ -13,7 +13,7 @@ namespace Todo.Orders.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
-                name: "order_inbox_messages",
+                name: "inventory_inbox_messages",
                 columns: table => new
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
@@ -24,11 +24,11 @@ namespace Todo.Orders.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_order_inbox_messages", x => x.Id);
+                    table.PrimaryKey("PK_inventory_inbox_messages", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
-                name: "order_outbox_messages",
+                name: "inventory_outbox_messages",
                 columns: table => new
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
@@ -45,61 +45,72 @@ namespace Todo.Orders.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_order_outbox_messages", x => x.Id);
+                    table.PrimaryKey("PK_inventory_outbox_messages", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
-                name: "orders",
+                name: "inventory_reservations",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    OrderId = table.Column<Guid>(type: "uuid", nullable: false),
+                    Sku = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
+                    Quantity = table.Column<int>(type: "integer", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_inventory_reservations", x => x.OrderId);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "inventory_stocks",
+                columns: table => new
+                {
                     Sku = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                    Quantity = table.Column<int>(type: "integer", nullable: false),
-                    SimulateInventoryFailure = table.Column<bool>(type: "boolean", nullable: false),
-                    Status = table.Column<int>(type: "integer", nullable: false),
-                    FailureReason = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: true),
-                    CreatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                    AvailableQuantity = table.Column<int>(type: "integer", nullable: false),
                     UpdatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_orders", x => x.Id);
+                    table.PrimaryKey("PK_inventory_stocks", x => x.Sku);
                 });
 
+            migrationBuilder.InsertData(
+                table: "inventory_stocks",
+                columns: new[] { "Sku", "AvailableQuantity", "UpdatedAtUtc" },
+                values: new object[] { "DEMO", 100, new DateTimeOffset(new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)) });
+
             migrationBuilder.CreateIndex(
-                name: "IX_order_inbox_messages_MessageId_Consumer",
-                table: "order_inbox_messages",
+                name: "IX_inventory_inbox_messages_MessageId_Consumer",
+                table: "inventory_inbox_messages",
                 columns: new[] { "MessageId", "Consumer" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_order_outbox_messages_MessageId",
-                table: "order_outbox_messages",
+                name: "IX_inventory_outbox_messages_MessageId",
+                table: "inventory_outbox_messages",
                 column: "MessageId",
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_order_outbox_messages_PublishedOnUtc_LockedUntilUtc_Id",
-                table: "order_outbox_messages",
+                name: "IX_inventory_outbox_messages_PublishedOnUtc_LockedUntilUtc_Id",
+                table: "inventory_outbox_messages",
                 columns: new[] { "PublishedOnUtc", "LockedUntilUtc", "Id" });
-
-            migrationBuilder.CreateIndex(
-                name: "IX_orders_CreatedAtUtc",
-                table: "orders",
-                column: "CreatedAtUtc");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "order_inbox_messages");
+                name: "inventory_inbox_messages");
 
             migrationBuilder.DropTable(
-                name: "order_outbox_messages");
+                name: "inventory_outbox_messages");
 
             migrationBuilder.DropTable(
-                name: "orders");
+                name: "inventory_reservations");
+
+            migrationBuilder.DropTable(
+                name: "inventory_stocks");
         }
     }
 }

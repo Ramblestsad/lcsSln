@@ -18,12 +18,6 @@ public class UserLoginCredentials
     /// </summary>
     [Required]
     public string Password { get; set; } = null!;
-
-    /// <summary>
-    /// User email.
-    /// </summary>
-    [Required]
-    public string Email { get; set; } = null!;
 }
 
 /// <summary>
@@ -47,5 +41,6 @@ public class UserRegisterDetails
     /// User email.
     /// </summary>
     [Required]
+    [EmailAddress]
     public string Email { get; set; } = null!;
 }

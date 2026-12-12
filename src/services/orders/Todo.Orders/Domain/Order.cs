@@ -14,6 +14,10 @@ public sealed class Order
     [Key]
     public Guid Id { get; set; }
 
+    public required string OwnerId { get; set; }
+    public Guid ClientRequestId { get; set; }
+    public DateTimeOffset ExpiresAtUtc { get; set; }
+
     [Required]
     [MaxLength(128)]
     public string Sku { get; set; } = null!;

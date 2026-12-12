@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Todo.Contracts;
 using Todo.Orders.Contracts;
 using Todo.Orders.Data;
@@ -9,63 +8,66 @@ using Todo.Orders.Messaging;
 
 namespace Todo.Orders;
 
-public sealed class OrderService(OrderDbContext dbContext, ILogger<OrderService> logger)
+public sealed class OrderService(OrderDbContext dbContext)
 {
-    public async Task<CreateOrderResponse> CreateAsync(
+    public async Task<CreateOrderResponse?> CreateAsync(
+        string ownerId,
         CreateOrderRequest request,
         CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
-        var order = new Order
+        // Use millisecond precision so the first receipt matches a PostgreSQL replay.
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var id = Guid.NewGuid();
+        var sku = request.Sku.Trim();
+        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var inserted = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO orders ("Id", "OwnerId", "ClientRequestId", "Sku", "Quantity", "SimulateInventoryFailure",
+                                "Status", "CreatedAtUtc", "UpdatedAtUtc", "ExpiresAtUtc")
+            VALUES ({id}, {ownerId}, {request.ClientRequestId}, {sku}, {request.Quantity},
+                    {request.SimulateInventoryFailure}, {(int)OrderStatus.Pending}, {now}, {now}, {now.AddMinutes(15)})
+            ON CONFLICT ("OwnerId", "ClientRequestId") DO NOTHING
+            """, cancellationToken);
+        if (inserted == 0)
         {
-            Id = Guid.NewGuid(),
-            Sku = request.Sku.Trim(),
-            Quantity = request.Quantity,
-            SimulateInventoryFailure = request.SimulateInventoryFailure,
-            Status = OrderStatus.Pending,
-            CreatedAtUtc = now,
-            UpdatedAtUtc = now
-        };
+            var existing = await dbContext.Orders.AsNoTracking().SingleAsync(
+                x => x.OwnerId == ownerId && x.ClientRequestId == request.ClientRequestId, cancellationToken);
+            if (existing.Sku != sku || existing.Quantity != request.Quantity ||
+                existing.SimulateInventoryFailure != request.SimulateInventoryFailure)
+            {
+                return null;
+            }
+            return new CreateOrderResponse(existing.Id, nameof(OrderStatus.Pending), existing.CreatedAtUtc);
+        }
+
         var createdEvent = new OrderCreatedEvent
         {
             MessageId = Guid.NewGuid(),
-            OrderId = order.Id,
-            Sku = order.Sku,
-            Quantity = order.Quantity,
-            SimulateInventoryFailure = order.SimulateInventoryFailure,
+            OrderId = id,
+            Sku = sku,
+            Quantity = request.Quantity,
+            SimulateInventoryFailure = request.SimulateInventoryFailure,
             OccurredOnUtc = now
         };
 
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        try
+        dbContext.OrderOutboxMessages.Add(new OrderOutboxMessage
         {
-            dbContext.Orders.Add(order);
-            dbContext.OrderOutboxMessages.Add(new OrderOutboxMessage
-            {
-                MessageId = createdEvent.MessageId,
-                CorrelationId = order.Id,
-                EventType = MessagingEventTypes.OrderCreated,
-                Payload = JsonSerializer.Serialize(createdEvent),
-                OccurredOnUtc = now
-            });
-            await dbContext.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            logger.LogError(exception, "Failed to create order {OrderId}.", order.Id);
-            throw;
-        }
+            MessageId = createdEvent.MessageId,
+            CorrelationId = id,
+            EventType = MessagingEventTypes.OrderCreated,
+            Payload = JsonSerializer.Serialize(createdEvent),
+            OccurredOnUtc = now
+        });
 
-        return new CreateOrderResponse(order.Id, order.Status.ToString(), order.CreatedAtUtc);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return new CreateOrderResponse(id, nameof(OrderStatus.Pending), now);
     }
 
-    public async Task<OrderDetailsResponse?> GetAsync(Guid orderId, CancellationToken cancellationToken)
+    public async Task<OrderDetailsResponse?> GetAsync(string ownerId, Guid orderId, CancellationToken cancellationToken)
     {
         var order = await dbContext.Orders
             .AsNoTracking()
-            .Where(candidate => candidate.Id == orderId)
+            .Where(candidate => candidate.OwnerId == ownerId && candidate.Id == orderId)
             .SingleOrDefaultAsync(cancellationToken);
         return order is null
             ? null

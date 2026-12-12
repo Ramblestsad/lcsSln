@@ -1,3 +1,4 @@
+using StackExchange.Redis;
 using Todo.WebApi.Infrastructure.Configuration;
 
 namespace Todo.WebApi.Infrastructure.Extensions;
@@ -25,7 +26,8 @@ public static class SignalRServiceCollectionExtensions
                 "SignalR Redis backplane is enabled, but Redis connection string is missing.");
         }
 
-        signalRBuilder.AddStackExchangeRedis(redisOptions.ConnectionString);
+        signalRBuilder.AddStackExchangeRedis(redisOptions.ConnectionString, options =>
+            options.Configuration.ChannelPrefix = RedisChannel.Literal("todo-chat"));
         return services;
     }
 }
